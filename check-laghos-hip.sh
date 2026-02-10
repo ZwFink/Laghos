@@ -2,12 +2,18 @@
 
 set -e
 
-# Lassen only
 if [[ "$SYS_TYPE" == "blueos_3_ppc64le_ib_p9" ]]; then
-    # source /etc/profile.d/z00_lmod.sh
+    # Lassen (Power9/CUDA)
     ml load gcc/11.2.1
     ml load cmake/3.23
     ml load cuda/12.2
+    DEVICE="cuda"
+elif [[ "$SYS_TYPE" == "toss_4_x86_64_ib_cray" ]]; then
+    # AMD/ROCm (same as install-laghos-hip.sh)
+    ml load cmake/3.29.2
+    ml load rocm/6.4.0
+    ml load rocmcc/6.4.0-cce-19.0.0d-magic
+    DEVICE="hip"
 else
     echo "$SYS_TYPE is not supported by this script"
     exit 1
@@ -22,12 +28,15 @@ else
 fi
 
 # Before running Laghos (updated based on the compiler used)
-MNEME_LIBS="$(pwd)/deps/usr/${SYS_TYPE}/lib64/"
+MNEME_LIBS="$(pwd)/deps/usr/${SYS_TYPE}/lib64"
+PROTEUS_LIBS="${PROTEUS_PATH%/}/lib64"
 # /usr/tce/packages/spectrum-mpi/ibm/spectrum-mpi-rolling-release/lib/pami_noib
 # /usr/tce/packages/spectrum-mpi/spectrum-mpi-rolling-release-gcc-11.2.1/lib
-# export LD_LIBRARY_PATH=$MNEME_LIBS:$LD_LIBRARY_PATH
-
-DEVICE="cuda"
+if [[ -d "$PROTEUS_LIBS" ]]; then
+    export LD_LIBRARY_PATH="$PROTEUS_LIBS:$MNEME_LIBS:$LD_LIBRARY_PATH"
+else
+    export LD_LIBRARY_PATH="$MNEME_LIBS:$LD_LIBRARY_PATH"
+fi
 
 # From https://github.com/CEED/Laghos?tab=readme-ov-file#verification-of-results
 # run 	step 	dt 	e

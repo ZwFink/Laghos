@@ -63,6 +63,9 @@
 #include <sys/time.h>
 #include <sys/resource.h>
 #include "laghos_solver.hpp"
+#ifdef MFEM_USE_PROTEUS
+#include <proteus/Init.h>
+#endif
 
 using std::cout;
 using std::endl;
@@ -87,6 +90,9 @@ int main(int argc, char *argv[])
    Mpi::Init();
    int myid = Mpi::WorldRank();
    Hypre::Init();
+#ifdef MFEM_USE_PROTEUS
+   proteus::init();
+#endif
 
    // Print the banner.
    if (Mpi::Root()) { display_banner(cout); }
@@ -355,6 +361,9 @@ int main(int argc, char *argv[])
             cout << "Unknown partition type: " << partition_type << '\n';
          }
          delete mesh;
+#ifdef MFEM_USE_PROTEUS
+         proteus::finalize();
+#endif
          MPI_Finalize();
          return 3;
    }
@@ -390,6 +399,9 @@ int main(int argc, char *argv[])
 #endif
       }
 #ifndef MFEM_USE_METIS
+#ifdef MFEM_USE_PROTEUS
+      proteus::finalize();
+#endif
       return 1;
 #endif
       pmesh = new ParMesh(MPI_COMM_WORLD, *mesh);
@@ -448,6 +460,9 @@ int main(int argc, char *argv[])
             cout << "Unknown ODE solver type: " << ode_solver_type << '\n';
          }
          delete pmesh;
+#ifdef MFEM_USE_PROTEUS
+         proteus::finalize();
+#endif
          MPI_Finalize();
          return 3;
    }
@@ -858,6 +873,9 @@ int main(int argc, char *argv[])
    delete ode_solver;
    delete pmesh;
 
+#ifdef MFEM_USE_PROTEUS
+   proteus::finalize();
+#endif
    return 0;
 }
 

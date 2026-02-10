@@ -64,10 +64,10 @@ INSTALL = /usr/bin/install
 
 # Use the MFEM source, build, or install directory
 MFEM_DIR ?= ../mfem
-CONFIG_MK = $(MFEM_DIR)/config/config.mk
-ifeq ($(wildcard $(CONFIG_MK)),)
-   CONFIG_MK = $(MFEM_DIR)/share/mfem/config.mk
-endif
+# Resolve once so later MFEM_DIR overrides (for header layout) do not mutate
+# the config file path.
+CONFIG_MK := $(or $(wildcard $(MFEM_DIR)/config/config.mk),\
+                  $(wildcard $(MFEM_DIR)/share/mfem/config.mk))
 TEST_MK = $(MFEM_TEST_MK)
 
 # Use the compiler used by MFEM. Get the compiler and the options for compiling
@@ -76,23 +76,59 @@ TEST_MK = $(MFEM_TEST_MK)
 MFEM_LIB_FILE = mfem_is_not_built
 ifeq (,$(filter $(GOALS),$(MAKECMDGOALS)))
    -include $(CONFIG_MK)
-   ifneq ($(realpath $(MFEM_DIR)),$(MFEM_SOURCE_DIR))
-      ifneq ($(realpath $(MFEM_DIR)),$(MFEM_INSTALL_DIR))
+   ifneq ($(realpath $(MFEM_DIR)),$(realpath $(MFEM_SOURCE_DIR)))
+      ifneq ($(realpath $(MFEM_DIR)),$(realpath $(MFEM_INSTALL_DIR)))
          MFEM_BUILD_DIR := $(MFEM_DIR)
          override MFEM_DIR := $(MFEM_SOURCE_DIR)
       endif
    endif
 endif
 
+# CMake-generated MFEM config.mk may include generator-expression fragments
+# in MFEM_TPLFLAGS. Remove any token containing '$' plus common remnants.
+MFEM_TPLFLAGS := $(filter-out %$$%,$(MFEM_TPLFLAGS))
+MFEM_TPLFLAGS := $(strip $(foreach w,$(MFEM_TPLFLAGS),\
+	$(if $(findstring COMPILE_LANGUAGE,$(w)),,\
+	$(if $(findstring :SHELL:,$(w)),,\
+	$(if $(findstring >,$(w)),,\
+	$(w))))))
+MFEM_INCFLAGS := -I$(MFEM_INC_DIR) $(MFEM_TPLFLAGS)
+MFEM_FLAGS := $(MFEM_CPPFLAGS) $(MFEM_CXXFLAGS) $(MFEM_INCFLAGS)
+MFEM_LINK_FLAGS := $(filter-out -x=cu -xcuda -xhip, $(MFEM_FLAGS))
+
 CXX = $(MFEM_CXX)
 CPPFLAGS = $(MFEM_CPPFLAGS)
 CXXFLAGS = $(MFEM_CXXFLAGS)
-LAGHOS_FLAGS = $(CPPFLAGS) $(CXXFLAGS) $(MFEM_INCFLAGS)
+MFEM_CONFIG_DEF =
+ifneq ($(wildcard $(MFEM_INC_DIR)/config/_config.hpp),)
+MFEM_CONFIG_DEF = -DMFEM_CONFIG_FILE=\"$(MFEM_INC_DIR)/config/_config.hpp\"
+endif
+LAGHOS_FLAGS = $(CPPFLAGS) $(CXXFLAGS) $(MFEM_INCFLAGS) $(MFEM_CONFIG_DEF)
 # Extra include dir, needed for now to include headers like "general/forall.hpp"
 EXTRA_INC_DIR = $(or $(wildcard $(MFEM_DIR)/include/mfem),$(MFEM_DIR))
 CCC = $(strip $(CXX) $(LAGHOS_FLAGS) $(if $(EXTRA_INC_DIR),-I$(EXTRA_INC_DIR)))
 
-LAGHOS_LIBS = $(MFEM_LIBS) $(MFEM_EXT_LIBS)
+HIP_ARCH_NAME ?= $(firstword $(sort $(shell amdgpu-arch 2>/dev/null)))
+HIP_COMPILE_FLAGS =
+HIP_LINK_FLAGS =
+ifneq ($(MFEM_USE_HIP),NO)
+HIP_COMPILE_FLAGS += -x hip
+ifneq ($(HIP_ARCH_NAME),)
+HIP_COMPILE_FLAGS += --offload-arch=$(HIP_ARCH_NAME)
+HIP_LINK_FLAGS += --offload-arch=$(HIP_ARCH_NAME)
+endif
+endif
+
+PROTEUS_LIBS =
+ifneq ($(wildcard $(MFEM_INSTALL_DIR)/lib64/libproteus.a),)
+ROCM_PATH ?= $(realpath $(dir $(MFEM_CXX))/..)
+PROTEUS_LIBS += -L$(MFEM_INSTALL_DIR)/lib64 -lproteus -lIRLinker -lProteusPass
+PROTEUS_LIBS += $(shell $(ROCM_PATH)/llvm/bin/llvm-config --libfiles --system-libs all) \
+	$(ROCM_PATH)/llvm/lib/liblldCommon.a \
+	$(ROCM_PATH)/llvm/lib/liblldELF.a
+endif
+
+LAGHOS_LIBS = $(MFEM_LIBS) $(MFEM_EXT_LIBS) $(PROTEUS_LIBS)
 LIBS = $(strip $(LAGHOS_LIBS) $(LDFLAGS))
 
 SOURCE_FILES = $(sort $(wildcard *.cpp))
@@ -106,10 +142,10 @@ OBJECT_FILES = $(SOURCE_FILES:.cpp=.o)
 
 .SUFFIXES: .cpp .o
 .cpp.o:
-	cd $(<D); $(CCC) -c $(<F)
+	cd $(<D); $(CCC) $(HIP_COMPILE_FLAGS) -fgpu-rdc -c $(<F)
 
 laghos: $(OBJECT_FILES) $(CONFIG_MK) $(MFEM_LIB_FILE)
-	$(MFEM_CXX) $(MFEM_LINK_FLAGS) -o laghos $(OBJECT_FILES) $(LIBS)
+	$(MFEM_CXX) $(MFEM_LINK_FLAGS) $(HIP_LINK_FLAGS) -fgpu-rdc --hip-link -o laghos $(OBJECT_FILES) $(LIBS)
 
 all:;@$(MAKE) -j $(NPROC) laghos
 

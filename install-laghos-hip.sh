@@ -1,19 +1,49 @@
 #!/usr/bin/env bash
 
 usage () {
-  echo "Usage: $0 use_mneme=on|off"
+  echo "Usage: $0 <mode> [--with-caliper]"
+  echo "  mode: vanilla | proteus | mneme"
+  echo "  --with-caliper: (optional) Build with Caliper profiling support"
 }
 
+build_mode=""
+with_caliper=false
 
-if [[ $# -ne 1 ]]; then
-  echo "Error: incorrect number of arguments"
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    vanilla|proteus|mneme)
+      if [[ -n "$build_mode" ]]; then
+        echo "Error: mode already specified as '$build_mode'"
+        usage
+        exit 1
+      fi
+      build_mode="$1"
+      shift
+      ;;
+    --with-caliper)
+      with_caliper=true
+      shift
+      ;;
+    *)
+      echo "Error: unknown option '$1'"
+      usage
+      exit 1
+      ;;
+  esac
+done
+
+if [[ -z "$build_mode" ]]; then
+  echo "Error: mode not specified"
   usage
   exit 1
 fi
 
+echo "Build mode: $build_mode"
+echo "With Caliper: $with_caliper"
+
 ml load cmake/3.29.2
-ml load rocm/6.3
-ml load rocmcc/6.3.1-cce-18.0.1h-magic
+ml load rocm/6.4.0
+ml load rocmcc/6.4.0-cce-19.0.0d-magic
 
 set -e
 
@@ -21,7 +51,7 @@ build_hypre(){
   BASE_DIR=$1
   LOCAL_DIR=$2
   hypre_version=$3
-  use_mneme=$4
+  build_mode=$4  # vanilla, proteus, or mneme
   if [ ! -d hypre ]; then
     git clone --depth 1 --branch $hypre_version https://github.com/hypre-space/hypre.git
   fi
@@ -31,8 +61,8 @@ build_hypre(){
   rocm_path=$(realpath $(dirname $(which hipcc))/../)
   rocm_mpi_path=$(realpath $(dirname $(which mpicc))/../)
   make distclean 2>/dev/null || true
-  if [[ "$use_mneme" == "on" ]]; then
-    echo "we use mneme"
+  if [[ "$build_mode" == "mneme" ]]; then
+    echo "Building HYPRE with Mneme"
     CUFLAGS="-fpass-plugin=${LOCAL_DIR}/lib64/libregdeviceir.so -O3 -std=c++14 -x hip --offload-arch=$ROCM_ARCH" CC=mpicc CXX=mpicxx CXXFLAGS="std=c++17 -fPIC" CFLAGS="-fPIC" ./configure \
       --prefix=$LOCAL_DIR \
       --with-extra-ldpath="${LOCAL_DIR}/lib64/" \
@@ -42,6 +72,7 @@ build_hypre(){
       --enable-fortran \
       --with-hip
   else
+    echo "Building HYPRE ($build_mode)"
     CUFLAGS="-O3 -std=c++14 -x hip --offload-arch=$ROCM_ARCH" CC=mpicc CXX=mpicxx CXXFLAGS="std=c++17 -fPIC" CFLAGS="-fPIC" ./configure \
       --prefix=$LOCAL_DIR \
       --with-MPI-libs="mpi mpich" \
@@ -73,7 +104,9 @@ build_metis(){
   # The Makefile in metis is broken
   sed -i 's/^CC = cc$/CC ?= cc/' Makefile.in
   CC=amdclang CXX=amdclang++ CPP=amdclang++ make -C Lib OPTFLAGS=-Wno-error=implicit-function-declaration
-  cp libmetis.a $LOCAL_DIR/lib/  
+  mkdir -p $LOCAL_DIR/include
+  cp libmetis.a $LOCAL_DIR/lib/
+  cp Lib/*.h $LOCAL_DIR/include/
   popd
 }
 
@@ -104,20 +137,160 @@ build_parmetis(){
 build_mfem(){
   BASE_DIR=$1
   LOCAL_DIR=$2
-  mfem_version=$3
-  use_mneme=$4
-  if [ ! -d mfem ]; then
-    git clone --branch ${mfem_version} --depth 1 https://github.com/mfem/mfem.git
-  fi
-  pushd mfem
-  # git fetch --tags
-  # git checkout ${mfem_version} 
-  make distclean
-  if [[ "$use_mneme" == "on" ]]; then
-    CXX=mpicxx make phip HIP_ARCH=$ROCM_ARCH HIP_FLAGS="-fpass-plugin=${LOCAL_DIR}/lib64/libregdeviceir.so" METIS_DIR=$LOCAL_DIR/lib -j MPICXX=mpicxx HYPRE_OPT=-I${LOCAL_DIR}/include HYPRE_LIB=-L${LOCAL_DIR}/lib
+  mfem_version=$3  # used for mneme mode
+  build_mode=$4  # vanilla, proteus, or mneme
+  with_caliper=$5  # true/false for Caliper support
+
+  # Clone from ZwFink fork for vanilla and proteus modes
+  if [[ "$build_mode" == "vanilla" || "$build_mode" == "proteus" ]]; then
+    if [ ! -d mfem ]; then
+      git clone --branch with-proteus --depth 1 https://github.com/ZwFink/mfem.git
+    fi
+    pushd mfem
+
+    if [[ "$build_mode" == "proteus" ]]; then
+      BUILD_DIR="build-with-proteus"
+    else
+      BUILD_DIR="build-vanilla"
+    fi
+
+    # Add Caliper suffix to build dir if enabled
+    if [[ "$with_caliper" == "true" ]]; then
+      BUILD_DIR="${BUILD_DIR}-caliper"
+    fi
+
+    # Prepare CMake arguments (common to both vanilla and proteus)
+    CMAKE_ARGS=(
+      -S .
+      -B ${BUILD_DIR}
+      -DCMAKE_CXX_COMPILER=amdclang++
+      -DCMAKE_INSTALL_PREFIX=${LOCAL_DIR}
+      -DMFEM_USE_MPI=on
+      -DMFEM_USE_HIP=on
+      -DMFEM_USE_MINIAPPS=on
+      -DHIP_ARCH=${ROCM_ARCH}
+      -DHYPRE_DIR=${LOCAL_DIR}
+      -DMETIS_DIR=${LOCAL_DIR}
+    )
+
+    # Add Proteus/JIT options for proteus mode, explicitly disable for vanilla
+    if [[ "$build_mode" == "proteus" ]]; then
+      CMAKE_ARGS+=(
+        -DENABLE_JIT=on
+        -DPROTEUS_INSTALL_DIR=${LOCAL_DIR}
+      )
+    else
+      # Explicitly disable JIT for vanilla (ZwFink fork defaults it to ON)
+      CMAKE_ARGS+=(
+        -DENABLE_JIT=off
+      )
+    fi
+
+    # Add Caliper options if enabled
+    if [[ "$with_caliper" == "true" ]]; then
+      CMAKE_ARGS+=(
+        -DMFEM_USE_CALIPER=ON
+        -DCALIPER_DIR=${LOCAL_DIR}
+      )
+    fi
+
+    rm -rf ${BUILD_DIR}
+    cmake "${CMAKE_ARGS[@]}"
+    cmake --build ${BUILD_DIR} -j
+    cmake --install ${BUILD_DIR}
+    popd
   else
-    CXX=mpicxx make phip HIP_ARCH=$ROCM_ARCH  METIS_DIR=$LOCAL_DIR/lib -j MPICXX=mpicxx HYPRE_OPT=-I${LOCAL_DIR}/include HYPRE_LIB=-L${LOCAL_DIR}/lib
+    # mneme mode - use original make-based build with upstream mfem
+    if [ ! -d mfem ]; then
+      git clone --branch ${mfem_version} --depth 1 https://github.com/mfem/mfem.git
+    fi
+    pushd mfem
+    make distclean
+
+    # Build MFEM with Mneme plugin
+    MAKE_ARGS="CXX=mpicxx HIP_ARCH=$ROCM_ARCH HIP_FLAGS=\"-fpass-plugin=${LOCAL_DIR}/lib64/libregdeviceir.so\" METIS_DIR=$LOCAL_DIR/lib MPICXX=mpicxx HYPRE_OPT=-I${LOCAL_DIR}/include HYPRE_LIB=-L${LOCAL_DIR}/lib"
+
+    # Add Caliper support if enabled
+    if [[ "$with_caliper" == "true" ]]; then
+      MAKE_ARGS="${MAKE_ARGS} MFEM_USE_CALIPER=YES CALIPER_DIR=${LOCAL_DIR}"
+    fi
+
+    eval make phip ${MAKE_ARGS} -j
+    make -j
+    make install
+    popd
   fi
+  popd
+}
+
+build_proteus(){
+  BASE_DIR=$1
+  LOCAL_DIR=$2
+  proteus_version=$3  # e.g., "main"
+
+  # Skip if already installed
+  if [ -f "${LOCAL_DIR}/lib/cmake/proteus/proteusConfig.cmake" ]; then
+    echo "Proteus already installed, skipping..."
+    return
+  fi
+
+  if [ ! -d proteus ]; then
+    git clone --depth 1 --branch $proteus_version https://github.com/Olympus-HPC/proteus.git
+  fi
+
+  pushd proteus
+  BUILD_DIR="build-rocm"
+  rm -rf ${BUILD_DIR}  # Clean build directory to avoid cache issues
+  mkdir -p ${BUILD_DIR}
+  pushd ${BUILD_DIR}
+
+  cmake .. \
+    -DLLVM_INSTALL_DIR=${ROCM_PATH}/llvm \
+    -DCMAKE_C_COMPILER=amdclang \
+    -DCMAKE_CXX_COMPILER=amdclang++ \
+    -DPROTEUS_ENABLE_HIP=on \
+    -DENABLE_TESTS=off \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DCMAKE_INSTALL_PREFIX=${LOCAL_DIR}
+
+  make -j
+  make install
+  popd
+  popd
+}
+
+build_caliper(){
+  BASE_DIR=$1
+  LOCAL_DIR=$2
+
+  if [ -f "${LOCAL_DIR}/lib64/libcaliper.so" ]; then
+    echo "Caliper already installed, skipping..."
+    return
+  fi
+
+  if [ ! -d caliper ]; then
+    git clone --depth 1 --branch v2.11.0 https://github.com/LLNL/Caliper.git caliper
+  fi
+
+  pushd caliper
+  BUILD_DIR="build-rocm"
+  rm -rf ${BUILD_DIR}
+  mkdir -p ${BUILD_DIR}
+  pushd ${BUILD_DIR}
+
+  cmake .. \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DCMAKE_C_COMPILER=amdclang \
+    -DCMAKE_CXX_COMPILER=amdclang++ \
+    -DCMAKE_INSTALL_PREFIX=${LOCAL_DIR} \
+    -DWITH_ROCM=ON \
+    -DWITH_ROCTRACER=ON \
+    -DWITH_LIBUNWIND=ON \
+    -DWITH_PTHREAD=ON \
+    -DWITH_MPI=OFF \
+    -DBUILD_SHARED_LIBS=ON \
+    -DROCM_PATH=${ROCM_PATH}
+
   make -j
   make install
   popd
@@ -131,7 +304,8 @@ BASE_DIR=$(pwd)
 LOCAL_DIR=$(pwd)/usr/${SYS_TYPE}/
 mkdir -p ${LOCAL_DIR}
 mneme_config=$(realpath user.mk)
-with_mneme="$1"
+# build_mode is already set at the top of the script
+proteus_version="main"
 mneme_version="develop"
 
 
@@ -156,7 +330,8 @@ else
   echo "ROCM_ARCH = ${ROCM_ARCH}"
 fi
 
-if [[ "$with_mneme" == "on" ]]; then
+# Mode-specific setup
+if [[ "$build_mode" == "mneme" ]]; then
   if [[ ! -d "mneme-env" || ! -f "./mneme-env/bin/activate" ]]; then
     python3 -m venv mneme-env
     echo "Created virtual env $(pwd)/mneme-env"
@@ -178,22 +353,50 @@ if [[ "$with_mneme" == "on" ]]; then
   cp Mneme/build/src/python/libmneme.so Mneme/python/mneme/
 fi
 
-echo "Building HYPRE"
-build_hypre ${BASE_DIR} ${LOCAL_DIR} v2.32.0 $with_mneme
-echo "Building METIS"
-build_metis ${BASE_DIR} ${LOCAL_DIR} 
-echo "Building MFEM"
-build_mfem ${BASE_DIR} ${LOCAL_DIR} v4.7 $with_mneme
+if [[ "$build_mode" == "proteus" ]]; then
+  echo "Building Proteus"
+  build_proteus ${BASE_DIR} ${LOCAL_DIR} $proteus_version
+fi
 
-sed -i 's|^MFEM_DIR ?= \.\./mfem$|MFEM_DIR ?= deps/mfem/|' makefile
+# Build Caliper if requested
+if [[ "$with_caliper" == "true" ]]; then
+  echo "Building Caliper"
+  build_caliper ${BASE_DIR} ${LOCAL_DIR}
+fi
+
+echo "Building HYPRE"
+build_hypre ${BASE_DIR} ${LOCAL_DIR} v2.32.0 $build_mode
+echo "Building METIS"
+build_metis ${BASE_DIR} ${LOCAL_DIR}
+echo "Building MFEM"
+build_mfem ${BASE_DIR} ${LOCAL_DIR} v4.7 $build_mode $with_caliper
+
+# Set MFEM_DIR based on build mode and caliper flag
+if [[ "$build_mode" == "proteus" ]]; then
+  if [[ "$with_caliper" == "true" ]]; then
+    sed -i 's|^MFEM_DIR ?= \.\./mfem$|MFEM_DIR ?= deps/mfem/build-with-proteus-caliper/|' makefile
+  else
+    sed -i 's|^MFEM_DIR ?= \.\./mfem$|MFEM_DIR ?= deps/mfem/build-with-proteus/|' makefile
+  fi
+elif [[ "$build_mode" == "vanilla" ]]; then
+  if [[ "$with_caliper" == "true" ]]; then
+    sed -i 's|^MFEM_DIR ?= \.\./mfem$|MFEM_DIR ?= deps/mfem/build-vanilla-caliper/|' makefile
+  else
+    sed -i 's|^MFEM_DIR ?= \.\./mfem$|MFEM_DIR ?= deps/mfem/build-vanilla/|' makefile
+  fi
+else
+  # mneme mode uses the original make-based build (no build dir suffix)
+  sed -i 's|^MFEM_DIR ?= \.\./mfem$|MFEM_DIR ?= deps/mfem/|' makefile
+fi
+
 sed -i 's/^LAGHOS_LIBS = \$(MFEM_LIBS) \$(MFEM_EXT_LIBS)$/LAGHOS_LIBS = \$(MFEM_LIBS) \$(MFEM_EXT_LIBS) -lHYPRE -lrocsparse -lrocrand/' makefile
 sed -i 's/cd \$(<D); \$(CCC) -c \$(<F)/cd \$(<D); \$(CCC) -fgpu-rdc -c \$(<F)/' makefile
 sed -i 's/\$(MFEM_CXX) \$(MFEM_LINK_FLAGS) -o laghos/\$(MFEM_CXX) \$(MFEM_LINK_FLAGS) -fgpu-rdc --hip-link -o laghos/' makefile
 
-if [[ "$with_mneme" == "on" ]]; then
+if [[ "$build_mode" == "mneme" ]]; then
   echo "Building Laghos with Mneme"
   LDFLAGS=${LOCAL_DIR}/lib64/libmneme_shallow.so make -j4
 else
-  echo "Building Laghos without Mneme"
+  echo "Building Laghos ($build_mode)"
   make -j4
 fi
