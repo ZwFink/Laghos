@@ -63,7 +63,7 @@ PREFIX ?= ./bin
 INSTALL = /usr/bin/install
 
 # Use the MFEM source, build, or install directory
-MFEM_DIR ?= ../mfem
+MFEM_DIR ?= deps/mfem/build-with-proteus/
 # Resolve once so later MFEM_DIR overrides (for header layout) do not mutate
 # the config file path.
 CONFIG_MK := $(or $(wildcard $(MFEM_DIR)/config/config.mk),\
@@ -120,12 +120,21 @@ endif
 endif
 
 PROTEUS_LIBS =
+PROTEUS_PASS_COMPILE_FLAGS =
+PROTEUS_PASS_LINK_FLAGS =
 ifneq ($(wildcard $(MFEM_INSTALL_DIR)/lib64/libproteus.a),)
 ROCM_PATH ?= $(realpath $(dir $(MFEM_CXX))/..)
 PROTEUS_LIBS += -L$(MFEM_INSTALL_DIR)/lib64 -lproteus -lIRLinker -lProteusPass
 PROTEUS_LIBS += $(shell $(ROCM_PATH)/llvm/bin/llvm-config --libfiles --system-libs all) \
 	$(ROCM_PATH)/llvm/lib/liblldCommon.a \
 	$(ROCM_PATH)/llvm/lib/liblldELF.a
+ifneq ($(wildcard $(MFEM_INSTALL_DIR)/lib64/libProteusPass.so),)
+PROTEUS_PASS_PLUGIN := $(MFEM_INSTALL_DIR)/lib64/libProteusPass.so
+PROTEUS_PASS_COMPILE_FLAGS += -fpass-plugin=$(PROTEUS_PASS_PLUGIN)
+ifneq ($(MFEM_USE_HIP),NO)
+PROTEUS_PASS_LINK_FLAGS += -Xoffload-linker --load-pass-plugin=$(PROTEUS_PASS_PLUGIN)
+endif
+endif
 endif
 
 LAGHOS_LIBS = $(MFEM_LIBS) $(MFEM_EXT_LIBS) $(PROTEUS_LIBS)
@@ -142,10 +151,10 @@ OBJECT_FILES = $(SOURCE_FILES:.cpp=.o)
 
 .SUFFIXES: .cpp .o
 .cpp.o:
-	cd $(<D); $(CCC) $(HIP_COMPILE_FLAGS) -fgpu-rdc -c $(<F)
+	cd $(<D); $(CCC) $(HIP_COMPILE_FLAGS) $(PROTEUS_PASS_COMPILE_FLAGS) -fgpu-rdc -c $(<F)
 
 laghos: $(OBJECT_FILES) $(CONFIG_MK) $(MFEM_LIB_FILE)
-	$(MFEM_CXX) $(MFEM_LINK_FLAGS) $(HIP_LINK_FLAGS) -fgpu-rdc --hip-link -o laghos $(OBJECT_FILES) $(LIBS)
+	$(MFEM_CXX) $(MFEM_LINK_FLAGS) $(HIP_LINK_FLAGS) $(PROTEUS_PASS_LINK_FLAGS) -fgpu-rdc --hip-link -o laghos $(OBJECT_FILES) $(LIBS)
 
 all:;@$(MAKE) -j $(NPROC) laghos
 
