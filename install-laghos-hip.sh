@@ -263,7 +263,7 @@ build_proteus(){
   proteus_version=$3  # e.g., "main"
 
   # Skip if already installed
-  if [ -f "${LOCAL_DIR}/lib/cmake/proteus/proteusConfig.cmake" ]; then
+  if [ -f "${LOCAL_DIR}/lib64/cmake/proteus/proteusConfig.cmake" ]; then
     echo "Proteus already installed, skipping..."
     return
   fi
