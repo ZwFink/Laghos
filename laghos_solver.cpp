@@ -535,7 +535,10 @@ double ComputeVolumeIntegral(const ParFiniteElementSpace &pfes,
 
    if (DIM == 1)
    {
-      MFEM_FORALL(e, NE,
+      mfem::forall(NE, [=,
+                   NQ = proteus::jit_variable(NQ),
+                   VDIM = proteus::jit_variable(VDIM),
+                   norm = proteus::jit_variable(norm)] MFEM_HOST_DEVICE (int e)
       {
          for (int q = 0; q < NQ; ++q)
          {
@@ -550,7 +553,11 @@ double ComputeVolumeIntegral(const ParFiniteElementSpace &pfes,
    }
    else if (DIM == 2)
    {
-      MFEM_FORALL_2D(e, NE, QX, QY, 1,
+      mfem::forall_2D(NE, QX, QY, [=,
+                      QX = proteus::jit_variable(QX),
+                      QY = proteus::jit_variable(QY),
+                      VDIM = proteus::jit_variable(VDIM),
+                      norm = proteus::jit_variable(norm)] MFEM_HOST_DEVICE (int e)
       {
          MFEM_FOREACH_THREAD(qy,y,QY)
          {
@@ -569,7 +576,12 @@ double ComputeVolumeIntegral(const ParFiniteElementSpace &pfes,
    }
    else if (DIM == 3)
    {
-      MFEM_FORALL_3D(e, NE, QX, QY, QZ,
+      mfem::forall_3D(NE, QX, QY, QZ, [=,
+                      QX = proteus::jit_variable(QX),
+                      QY = proteus::jit_variable(QY),
+                      QZ = proteus::jit_variable(QZ),
+                      VDIM = proteus::jit_variable(VDIM),
+                      norm = proteus::jit_variable(norm)] MFEM_HOST_DEVICE (int e)
       {
          MFEM_FOREACH_THREAD(qz,z,QZ)
          {
@@ -1133,7 +1145,8 @@ static void Rho0DetJ0Vol(const int dim, const int NE,
    MFEM_ASSERT(dim==2 || dim==3, "");
    if (dim==2)
    {
-      MFEM_FORALL_2D(e, NE, Q1D, Q1D, 1,
+      mfem::forall_2D(NE, Q1D, Q1D, [=,
+                      Q1D = proteus::jit_variable(Q1D)] MFEM_HOST_DEVICE (int e)
       {
          MFEM_FOREACH_THREAD(qy,y,Q1D)
          {
@@ -1159,7 +1172,8 @@ static void Rho0DetJ0Vol(const int dim, const int NE,
    }
    else
    {
-      MFEM_FORALL_3D(e, NE, Q1D, Q1D, Q1D,
+      mfem::forall_3D(NE, Q1D, Q1D, Q1D, [=,
+                      Q1D = proteus::jit_variable(Q1D)] MFEM_HOST_DEVICE (int e)
       {
          MFEM_FOREACH_THREAD(qz,z,Q1D)
          {
@@ -1224,7 +1238,14 @@ void QKernel(const int NE, const int NQ,
    auto d_stressJinvT = Write(stressJinvT.GetMemory(), stressJinvT.TotalSize());
    if (DIM == 2)
    {
-      MFEM_FORALL_2D(e, NE, Q1D, Q1D, 1,
+      mfem::forall_2D(NE, Q1D, Q1D, [=,
+                      NQ = proteus::jit_variable(NQ),
+                      use_viscosity = proteus::jit_variable(use_viscosity),
+                      use_vorticity = proteus::jit_variable(use_vorticity),
+                      h0 = proteus::jit_variable(h0),
+                      h1order = proteus::jit_variable(h1order),
+                      cfl = proteus::jit_variable(cfl),
+                      infinity = proteus::jit_variable(infinity)] MFEM_HOST_DEVICE (int e)
       {
          double Jinv[DIM2];
          double stress[DIM2];
@@ -1253,7 +1274,14 @@ void QKernel(const int NE, const int NQ,
    }
    if (DIM == 3)
    {
-      MFEM_FORALL_3D(e, NE, Q1D, Q1D, Q1D,
+      mfem::forall_3D(NE, Q1D, Q1D, Q1D, [=,
+                      NQ = proteus::jit_variable(NQ),
+                      use_viscosity = proteus::jit_variable(use_viscosity),
+                      use_vorticity = proteus::jit_variable(use_vorticity),
+                      h0 = proteus::jit_variable(h0),
+                      h1order = proteus::jit_variable(h1order),
+                      cfl = proteus::jit_variable(cfl),
+                      infinity = proteus::jit_variable(infinity)] MFEM_HOST_DEVICE (int e)
       {
          double Jinv[DIM2];
          double stress[DIM2];

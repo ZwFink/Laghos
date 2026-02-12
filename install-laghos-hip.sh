@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 
 usage () {
-  echo "Usage: $0 <mode> [--with-caliper]"
+  echo "Usage: $0 <mode> [--with-caliper] [--with-umpire]"
   echo "  mode: vanilla | proteus | mneme"
   echo "  --with-caliper: (optional) Build with Caliper profiling support"
+  echo "  --with-umpire:  (optional) Build with Umpire memory pooling"
 }
 
 build_mode=""
 with_caliper=false
+with_umpire=false
 
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -22,6 +24,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --with-caliper)
       with_caliper=true
+      shift
+      ;;
+    --with-umpire)
+      with_umpire=true
       shift
       ;;
     *)
@@ -40,6 +46,7 @@ fi
 
 echo "Build mode: $build_mode"
 echo "With Caliper: $with_caliper"
+echo "With Umpire: $with_umpire"
 
 ml load cmake/3.29.2
 ml load rocm/6.4.0
@@ -52,6 +59,7 @@ build_hypre(){
   LOCAL_DIR=$2
   hypre_version=$3
   build_mode=$4  # vanilla, proteus, or mneme
+  with_umpire=$5  # true/false for Umpire memory pooling
   if [ ! -d hypre ]; then
     git clone --depth 1 --branch $hypre_version https://github.com/hypre-space/hypre.git
   fi
@@ -61,25 +69,36 @@ build_hypre(){
   rocm_path=$(realpath $(dirname $(which hipcc))/../)
   rocm_mpi_path=$(realpath $(dirname $(which mpicc))/../)
   make distclean 2>/dev/null || true
+
+  # Umpire configure flags (shared between build modes)
+  UMPIRE_FLAGS=""
+  if [[ "$with_umpire" == "true" ]]; then
+    UMPIRE_FLAGS="--with-umpire --with-umpire-include=${LOCAL_DIR}/include --with-umpire-lib-dirs=${LOCAL_DIR}/lib --with-umpire-libs=umpire"
+  fi
+
   if [[ "$build_mode" == "mneme" ]]; then
     echo "Building HYPRE with Mneme"
-    CUFLAGS="-fpass-plugin=${LOCAL_DIR}/lib64/libregdeviceir.so -O3 -std=c++14 -x hip --offload-arch=$ROCM_ARCH" CC=mpicc CXX=mpicxx CXXFLAGS="std=c++17 -fPIC" CFLAGS="-fPIC" ./configure \
+    CUFLAGS="-fpass-plugin=${LOCAL_DIR}/lib64/libregdeviceir.so -O3 -DNDEBUG -ffp-contract=fast -std=c++14 -x hip --offload-arch=$ROCM_ARCH" CC=mpicc CXX=mpicxx CXXFLAGS="-std=c++17 -O3 -DNDEBUG -march=native -fPIC" CFLAGS="-O3 -DNDEBUG -march=native -fPIC" ./configure \
       --prefix=$LOCAL_DIR \
       --with-extra-ldpath="${LOCAL_DIR}/lib64/" \
       --with-MPI-libs="mpi mpich mneme_shallow" \
       --with-MPI-lib-dirs=${rocm_mpi_path}/lib \
       --with-MPI-include=${rocm_mpi_path}/include \
       --enable-fortran \
-      --with-hip
+      --with-hip \
+      --enable-gpu-aware-mpi \
+      ${UMPIRE_FLAGS}
   else
     echo "Building HYPRE ($build_mode)"
-    CUFLAGS="-O3 -std=c++14 -x hip --offload-arch=$ROCM_ARCH" CC=mpicc CXX=mpicxx CXXFLAGS="std=c++17 -fPIC" CFLAGS="-fPIC" ./configure \
+    CUFLAGS="-O3 -DNDEBUG -ffp-contract=fast -std=c++14 -x hip --offload-arch=$ROCM_ARCH" CC=mpicc CXX=mpicxx CXXFLAGS="-std=c++17 -O3 -DNDEBUG -march=native -fPIC" CFLAGS="-O3 -DNDEBUG -march=native -fPIC" ./configure \
       --prefix=$LOCAL_DIR \
       --with-MPI-libs="mpi mpich" \
       --with-MPI-lib-dirs=${rocm_mpi_path}/lib \
       --with-MPI-include=${rocm_mpi_path}/include \
       --enable-fortran \
-      --with-hip
+      --with-hip \
+      --enable-gpu-aware-mpi \
+      ${UMPIRE_FLAGS}
   fi
 
   make -j
@@ -103,7 +122,7 @@ build_metis(){
   pushd metis
   # The Makefile in metis is broken
   sed -i 's/^CC = cc$/CC ?= cc/' Makefile.in
-  CC=amdclang CXX=amdclang++ CPP=amdclang++ make -C Lib OPTFLAGS=-Wno-error=implicit-function-declaration
+  CC=amdclang CXX=amdclang++ CPP=amdclang++ make -j -C Lib OPTFLAGS="-O3 -DNDEBUG -march=native -Wno-error=implicit-function-declaration"
   mkdir -p $LOCAL_DIR/include
   cp libmetis.a $LOCAL_DIR/lib/
   cp Lib/*.h $LOCAL_DIR/include/
@@ -140,6 +159,7 @@ build_mfem(){
   mfem_version=$3  # used for mneme mode
   build_mode=$4  # vanilla, proteus, or mneme
   with_caliper=$5  # true/false for Caliper support
+  with_umpire=$6  # true/false for Umpire memory pooling
 
   # Clone from ZwFink fork for vanilla and proteus modes
   if [[ "$build_mode" == "vanilla" || "$build_mode" == "proteus" ]]; then
@@ -171,6 +191,7 @@ build_mfem(){
       -DHIP_ARCH=${ROCM_ARCH}
       -DHYPRE_DIR=${LOCAL_DIR}
       -DMETIS_DIR=${LOCAL_DIR}
+      -DCMAKE_CXX_FLAGS="-munsafe-fp-atomics -ffp-contract=fast"
     )
 
     # Add Proteus/JIT options for proteus mode, explicitly disable for vanilla
@@ -194,6 +215,14 @@ build_mfem(){
       )
     fi
 
+    # Add Umpire options if enabled
+    if [[ "$with_umpire" == "true" ]]; then
+      CMAKE_ARGS+=(
+        -DMFEM_USE_UMPIRE=ON
+        -DUMPIRE_DIR=${LOCAL_DIR}
+      )
+    fi
+
     rm -rf ${BUILD_DIR}
     cmake "${CMAKE_ARGS[@]}"
     cmake --build ${BUILD_DIR} -j
@@ -208,11 +237,16 @@ build_mfem(){
     make distclean
 
     # Build MFEM with Mneme plugin
-    MAKE_ARGS="CXX=mpicxx HIP_ARCH=$ROCM_ARCH HIP_FLAGS=\"-fpass-plugin=${LOCAL_DIR}/lib64/libregdeviceir.so\" METIS_DIR=$LOCAL_DIR/lib MPICXX=mpicxx HYPRE_OPT=-I${LOCAL_DIR}/include HYPRE_LIB=-L${LOCAL_DIR}/lib"
+    MAKE_ARGS="CXX=mpicxx HIP_ARCH=$ROCM_ARCH HIP_FLAGS=\"-fpass-plugin=${LOCAL_DIR}/lib64/libregdeviceir.so -munsafe-fp-atomics -ffp-contract=fast\" METIS_DIR=$LOCAL_DIR/lib MPICXX=mpicxx HYPRE_OPT=-I${LOCAL_DIR}/include HYPRE_LIB=-L${LOCAL_DIR}/lib"
 
     # Add Caliper support if enabled
     if [[ "$with_caliper" == "true" ]]; then
       MAKE_ARGS="${MAKE_ARGS} MFEM_USE_CALIPER=YES CALIPER_DIR=${LOCAL_DIR}"
+    fi
+
+    # Add Umpire support if enabled
+    if [[ "$with_umpire" == "true" ]]; then
+      MAKE_ARGS="${MAKE_ARGS} MFEM_USE_UMPIRE=YES UMPIRE_DIR=${LOCAL_DIR}"
     fi
 
     eval make phip ${MAKE_ARGS} -j
@@ -249,8 +283,9 @@ build_proteus(){
     -DCMAKE_C_COMPILER=amdclang \
     -DCMAKE_CXX_COMPILER=amdclang++ \
     -DPROTEUS_ENABLE_HIP=on \
+    -DPROTEUS_ENABLE_MPI=on \
     -DENABLE_TESTS=off \
-    -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=${LOCAL_DIR}
 
   make -j
@@ -279,7 +314,7 @@ build_caliper(){
   pushd ${BUILD_DIR}
 
   cmake .. \
-    -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_COMPILER=amdclang \
     -DCMAKE_CXX_COMPILER=amdclang++ \
     -DCMAKE_INSTALL_PREFIX=${LOCAL_DIR} \
@@ -297,6 +332,53 @@ build_caliper(){
   popd
 }
 
+
+build_umpire(){
+  BASE_DIR=$1
+  LOCAL_DIR=$2
+
+  if [ -f "${LOCAL_DIR}/lib/libumpire.a" ]; then
+    echo "Umpire already installed, skipping..."
+    return
+  fi
+
+  if [ ! -d umpire ]; then
+    git clone --depth 1 --recurse-submodules --branch v2025.09.0 https://github.com/LLNL/Umpire.git umpire
+  fi
+
+  pushd umpire
+  BUILD_DIR="build-rocm"
+  rm -rf ${BUILD_DIR}
+  mkdir -p ${BUILD_DIR}
+  pushd ${BUILD_DIR}
+
+  cmake .. \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_COMPILER=amdclang \
+    -DCMAKE_CXX_COMPILER=amdclang++ \
+    -DCMAKE_INSTALL_PREFIX=${LOCAL_DIR} \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DENABLE_HIP=ON \
+    -DCMAKE_HIP_ARCHITECTURES=${ROCM_ARCH} \
+    -DENABLE_FORTRAN=ON \
+    -DENABLE_TESTS=OFF \
+    -DENABLE_BENCHMARKS=OFF \
+    -DENABLE_EXAMPLES=OFF \
+    -DENABLE_DOCS=OFF
+
+  make -j
+  make install
+
+  # BLT installs libs and cmake configs to build dir; copy to install prefix
+  cp lib/libumpire*.a ${LOCAL_DIR}/lib/
+  cp -r lib/cmake/* ${LOCAL_DIR}/lib/cmake/
+  # Fix library path from build dir to install prefix
+  sed -i "s|$(pwd)/lib/|${LOCAL_DIR}/lib/|g" ${LOCAL_DIR}/lib/cmake/umpire/umpire-targets-release.cmake
+  # Fix bare 'dl' library reference (MFEM exports it without -l prefix)
+  sed -i 's/;dl;/;-ldl;/g' ${LOCAL_DIR}/lib/cmake/umpire/umpire-targets.cmake
+  popd
+  popd
+}
 
 mkdir -p deps/
 pushd deps/
@@ -364,12 +446,18 @@ if [[ "$with_caliper" == "true" ]]; then
   build_caliper ${BASE_DIR} ${LOCAL_DIR}
 fi
 
+# Build Umpire if requested (must be before HYPRE and MFEM)
+if [[ "$with_umpire" == "true" ]]; then
+  echo "Building Umpire"
+  build_umpire ${BASE_DIR} ${LOCAL_DIR}
+fi
+
 echo "Building HYPRE"
-build_hypre ${BASE_DIR} ${LOCAL_DIR} v2.32.0 $build_mode
+build_hypre ${BASE_DIR} ${LOCAL_DIR} v2.32.0 $build_mode $with_umpire
 echo "Building METIS"
 build_metis ${BASE_DIR} ${LOCAL_DIR}
 echo "Building MFEM"
-build_mfem ${BASE_DIR} ${LOCAL_DIR} v4.7 $build_mode $with_caliper
+build_mfem ${BASE_DIR} ${LOCAL_DIR} v4.7 $build_mode $with_caliper $with_umpire
 
 # Set MFEM_DIR based on build mode and caliper flag
 if [[ "$build_mode" == "proteus" ]]; then
@@ -395,8 +483,8 @@ sed -i 's/\$(MFEM_CXX) \$(MFEM_LINK_FLAGS) -o laghos/\$(MFEM_CXX) \$(MFEM_LINK_F
 
 if [[ "$build_mode" == "mneme" ]]; then
   echo "Building Laghos with Mneme"
-  LDFLAGS=${LOCAL_DIR}/lib64/libmneme_shallow.so make -j4
+  LDFLAGS=${LOCAL_DIR}/lib64/libmneme_shallow.so make -j
 else
   echo "Building Laghos ($build_mode)"
-  make -j4
+  make -j
 fi
