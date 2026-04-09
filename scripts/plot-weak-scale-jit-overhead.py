@@ -45,24 +45,24 @@ SEGMENT_COLORS = {
 }
 
 COLD_CONFIGS = {
-    "storage-cold": "Storage",
-    "mpi-local-cold": "MPI-LL",
-    "mpi-remote-cold": "MPI-RL",
+    "storage-cold": "Isolated",
+    "mpi-local-cold": "Hybrid",
+    "mpi-remote-cold": "Remote",
     "no-cache": "No Cache",
 }
 
 WARM_CONFIGS = {
-    "storage-warm": "Storage",
-    "mpi-local-warm": "MPI-LL",
-    "mpi-remote-warm": "MPI-RL",
+    "storage-warm": "Isolated",
+    "mpi-local-warm": "Hybrid",
+    "mpi-remote-warm": "Remote",
 }
 
-STRATEGY_ORDER = ["No Cache", "Storage", "MPI-LL", "MPI-RL"]
+STRATEGY_ORDER = ["No Cache", "Isolated", "Hybrid", "Remote"]
 STRATEGY_HATCHES = {
     "No Cache": "",       # solid (no hatch) — baseline
-    "Storage": "//",
-    "MPI-LL": "xx",
-    "MPI-RL": "..",
+    "Isolated": "//",
+    "Hybrid": "xx",
+    "Remote": "..",
 }
 
 TOTAL_EVENTS = {
@@ -297,8 +297,8 @@ def make_plot(agg: pd.DataFrame, show_legend: bool = True):
         # 3-column legend: col1 = segments, col2+col3 = strategies.
         # matplotlib ncol fills column-by-column, so group handles by column:
         #   Col 1: Cache, Compilation, Other  (segments)
-        #   Col 2: No Cache, Storage          (strategies)
-        #   Col 3: MPI-LL, MPI-RL              (strategies)
+        #   Col 2: No Cache, Isolated        (strategies)
+        #   Col 3: Hybrid, Remote            (strategies)
         blank = Patch(facecolor="none", edgecolor="none", label=" ")
         # Pad strategy_handles to 4 entries (may be 3 for warm plots)
         strat_padded = strategy_handles + [blank] * (4 - len(strategy_handles))
@@ -324,8 +324,10 @@ def make_plot(agg: pd.DataFrame, show_legend: bool = True):
 
 
 def default_output_path(input_path: str) -> str:
-    """Write the figure beside the input directory."""
-    return str(Path(input_path) / "weak-scale-jit-overhead")
+    """Write in the input directory, or beside it when the input is runs/."""
+    input_dir = Path(input_path)
+    output_dir = input_dir.parent if input_dir.name == "runs" else input_dir
+    return str(output_dir / "weak-scale-jit-overhead")
 
 
 def main() -> None:
