@@ -50,7 +50,7 @@ COLORS = {
     "Isolated": "#0072B2",
     "Hybrid": "#E69F00",
     "Remote": "#009E73",
-    "No Cache": "#D55E00",
+    "Mem. Only": "#D55E00",
 }
 
 CONFIG_TO_LABEL = {
@@ -58,10 +58,10 @@ CONFIG_TO_LABEL = {
     "storage-warm": "Isolated",
     "mpi-local-warm": "Hybrid",
     "mpi-remote-warm": "Remote",
-    "no-cache": "No Cache",
+    "no-cache": "Mem. Only",
 }
 
-LABEL_ORDER = ["AoT", "Isolated", "Hybrid", "Remote", "No Cache"]
+LABEL_ORDER = ["AoT", "Isolated", "Hybrid", "Remote", "Mem. Only"]
 MIN_PLOTTED_GPUS = 2
 N_BOOT = 10_000
 RNG_SEED = 42

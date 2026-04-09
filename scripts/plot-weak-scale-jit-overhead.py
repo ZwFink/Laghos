@@ -48,7 +48,7 @@ COLD_CONFIGS = {
     "storage-cold": "Isolated",
     "mpi-local-cold": "Hybrid",
     "mpi-remote-cold": "Remote",
-    "no-cache": "No Cache",
+    "no-cache": "Mem. Only",
 }
 
 WARM_CONFIGS = {
@@ -57,9 +57,9 @@ WARM_CONFIGS = {
     "mpi-remote-warm": "Remote",
 }
 
-STRATEGY_ORDER = ["No Cache", "Isolated", "Hybrid", "Remote"]
+STRATEGY_ORDER = ["Mem. Only", "Isolated", "Hybrid", "Remote"]
 STRATEGY_HATCHES = {
-    "No Cache": "",       # solid (no hatch) — baseline
+    "Mem. Only": "",      # solid (no hatch) — baseline
     "Isolated": "//",
     "Hybrid": "xx",
     "Remote": "..",
@@ -297,7 +297,7 @@ def make_plot(agg: pd.DataFrame, show_legend: bool = True):
         # 3-column legend: col1 = segments, col2+col3 = strategies.
         # matplotlib ncol fills column-by-column, so group handles by column:
         #   Col 1: Cache, Compilation, Other  (segments)
-        #   Col 2: No Cache, Isolated        (strategies)
+        #   Col 2: Mem. Only, Isolated       (strategies)
         #   Col 3: Hybrid, Remote            (strategies)
         blank = Patch(facecolor="none", edgecolor="none", label=" ")
         # Pad strategy_handles to 4 entries (may be 3 for warm plots)

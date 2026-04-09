@@ -52,8 +52,8 @@ SEGMENT_COLORS = {
 }
 
 IEEE_COLUMN_WIDTH_IN = 3.45
-COLD_FIGURE_HEIGHT_IN = 2.65
-WARM_FIGURE_HEIGHT_IN = 1.4
+COLD_FIGURE_HEIGHT_IN = 2.95
+WARM_FIGURE_HEIGHT_IN = 1.75
 TITLE_FONT_SIZE = 8
 AXIS_LABEL_FONT_SIZE = 8
 TICK_FONT_SIZE = 6
@@ -63,7 +63,7 @@ COLD_CONFIGS = {
     "storage-cold": "Isolated",
     "mpi-local-cold": "Hybrid",
     "mpi-remote-cold": "Remote",
-    "no-cache": "No Cache",
+    "no-cache": "Mem. Only",
 }
 
 WARM_CONFIGS = {
@@ -72,7 +72,7 @@ WARM_CONFIGS = {
     "mpi-remote-warm": "Remote",
 }
 
-STRATEGY_ORDER = ["No Cache", "Isolated", "Hybrid", "Remote"]
+STRATEGY_ORDER = ["Mem. Only", "Isolated", "Hybrid", "Remote"]
 WARM_STRATEGY_ORDER = ["Isolated", "Hybrid", "Remote"]
 
 TOTAL_EVENTS = {
