@@ -46,23 +46,23 @@ SEGMENT_COLORS = {
 
 COLD_CONFIGS = {
     "storage-cold": "Storage",
-    "mpi-local-cold": "MPI Local",
-    "mpi-remote-cold": "MPI Remote",
+    "mpi-local-cold": "MPI-LL",
+    "mpi-remote-cold": "MPI-RL",
     "no-cache": "No Cache",
 }
 
 WARM_CONFIGS = {
     "storage-warm": "Storage",
-    "mpi-local-warm": "MPI Local",
-    "mpi-remote-warm": "MPI Remote",
+    "mpi-local-warm": "MPI-LL",
+    "mpi-remote-warm": "MPI-RL",
 }
 
-STRATEGY_ORDER = ["No Cache", "Storage", "MPI Local", "MPI Remote"]
+STRATEGY_ORDER = ["No Cache", "Storage", "MPI-LL", "MPI-RL"]
 STRATEGY_HATCHES = {
     "No Cache": "",       # solid (no hatch) — baseline
     "Storage": "//",
-    "MPI Local": "xx",
-    "MPI Remote": "..",
+    "MPI-LL": "xx",
+    "MPI-RL": "..",
 }
 
 TOTAL_EVENTS = {
@@ -74,7 +74,7 @@ TOTAL_EVENTS = {
 }
 
 RUN_RE = re.compile(r"^(?P<config>.+)-r(?P<trial>\d+)-traces$")
-DEFAULT_SCALES = [8, 64]
+DEFAULT_SCALES = None  # auto-detect from data directory
 N_BOOT = 10_000
 RNG_SEED = 42
 
@@ -84,7 +84,7 @@ def parse_totals(trace_dir: Path) -> dict[str, float]:
     totals_s: dict[str, list[float]] = defaultdict(list)
     json_files = sorted(trace_dir.glob("trace-rank-*.json"))
     if not json_files:
-        raise ValueError(f"No trace JSON files found in {trace_dir}")
+        return {key: 0.0 for key in TOTAL_EVENTS}
 
     for json_path in json_files:
         with open(json_path) as handle:
@@ -102,10 +102,18 @@ def parse_totals(trace_dir: Path) -> dict[str, float]:
     return result
 
 
-def parse_runs(results_dir: str, cache_type: str, scales: list[int]) -> pd.DataFrame:
+def parse_runs(results_dir: str, cache_type: str, scales: list[int] | None) -> pd.DataFrame:
     """Parse raw trace JSON directories into per-run JIT timing records."""
     config_map = COLD_CONFIGS if cache_type == "cold" else WARM_CONFIGS
     rows = []
+
+    if scales is None:
+        # Auto-detect GPU scales from directory names like "4gpu", "32gpu", etc.
+        scales = sorted(
+            int(d.name.removesuffix("gpu"))
+            for d in Path(results_dir).iterdir()
+            if d.is_dir() and d.name.endswith("gpu") and d.name.removesuffix("gpu").isdigit()
+        )
 
     for gpus in scales:
         scale_dir = Path(results_dir) / f"{gpus}gpu"
@@ -236,6 +244,23 @@ def make_plot(agg: pd.DataFrame, show_legend: bool = True):
             )
             bottoms += values
 
+        # Error bars (bootstrap 95% CI on total JIT overhead)
+        ci_los = []
+        ci_his = []
+        for gpus in gpu_counts:
+            row = agg[(agg["label"] == strategy) & (agg["gpus"] == gpus)]
+            if not row.empty:
+                ci_los.append(row["ci_lo"].iloc[0])
+                ci_his.append(row["ci_hi"].iloc[0])
+            else:
+                ci_los.append(0.0)
+                ci_his.append(0.0)
+        ci_los = np.asarray(ci_los)
+        ci_his = np.asarray(ci_his)
+        yerr = np.array([bottoms - ci_los, ci_his - bottoms])
+        ax.errorbar(offsets, bottoms, yerr=yerr, fmt='none', ecolor='black',
+                     capsize=8, linewidth=2.0, capthick=2.0)
+
     ax.set_xticks(x_positions)
     ax.set_xticklabels([str(g) for g in gpu_counts], fontsize=18)
     ax.set_xlabel("Number of GPUs", fontsize=22)
@@ -273,7 +298,7 @@ def make_plot(agg: pd.DataFrame, show_legend: bool = True):
         # matplotlib ncol fills column-by-column, so group handles by column:
         #   Col 1: Cache, Compilation, Other  (segments)
         #   Col 2: No Cache, Storage          (strategies)
-        #   Col 3: MPI Local, MPI Remote      (strategies)
+        #   Col 3: MPI-LL, MPI-RL              (strategies)
         blank = Patch(facecolor="none", edgecolor="none", label=" ")
         # Pad strategy_handles to 4 entries (may be 3 for warm plots)
         strat_padded = strategy_handles + [blank] * (4 - len(strategy_handles))
@@ -299,7 +324,7 @@ def make_plot(agg: pd.DataFrame, show_legend: bool = True):
 
 
 def default_output_path(input_path: str) -> str:
-    """Match the other Laghos plot scripts by writing beside the input tree."""
+    """Write the figure beside the input directory."""
     return str(Path(input_path) / "weak-scale-jit-overhead")
 
 
@@ -321,8 +346,8 @@ def main() -> None:
         "--scales",
         nargs="+",
         type=int,
-        default=DEFAULT_SCALES,
-        help="GPU scales to include",
+        default=None,
+        help="GPU scales to include (default: auto-detect from data directory)",
     )
     parser.add_argument(
         "--cache",
@@ -334,6 +359,7 @@ def main() -> None:
 
     if args.output is None:
         args.output = default_output_path(args.input)
+    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
 
     cache_types = ["cold", "warm"] if args.cache == "both" else [args.cache]
 
@@ -347,6 +373,7 @@ def main() -> None:
 
         suffix = f"-{cache_type}" if args.cache == "both" else ""
         output_stem = f"{args.output}{suffix}"
+        Path(output_stem).parent.mkdir(parents=True, exist_ok=True)
         show_legend = (cache_type == "cold") if args.cache == "both" else True
 
         fig = make_plot(agg, show_legend=show_legend)
