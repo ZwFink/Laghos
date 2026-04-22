@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 
 usage () {
-  echo "Usage: $0 <mode> [--with-caliper] [--with-umpire]"
+  echo "Usage: $0 <mode> [--with-caliper] [--with-umpire] [--with-gpu-aware-mpi]"
   echo "  mode: vanilla | proteus | mneme"
   echo "  --with-caliper: (optional) Build with Caliper profiling support"
   echo "  --with-umpire:  (optional) Build with Umpire memory pooling"
+  echo "  --with-gpu-aware-mpi: (optional) Enable GPU-aware MPI in HYPRE"
 }
 
 build_mode=""
 with_caliper=false
 with_umpire=false
+with_gpu_aware_mpi=false
 
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -30,6 +32,10 @@ while [[ $# -gt 0 ]]; do
       with_umpire=true
       shift
       ;;
+    --with-gpu-aware-mpi)
+      with_gpu_aware_mpi=true
+      shift
+      ;;
     *)
       echo "Error: unknown option '$1'"
       usage
@@ -47,6 +53,7 @@ fi
 echo "Build mode: $build_mode"
 echo "With Caliper: $with_caliper"
 echo "With Umpire: $with_umpire"
+echo "With GPU-aware MPI: $with_gpu_aware_mpi"
 
 ml load cmake/3.29.2
 ml load rocm/6.4.0
@@ -60,6 +67,7 @@ build_hypre(){
   hypre_version=$3
   build_mode=$4  # vanilla, proteus, or mneme
   with_umpire=$5  # true/false for Umpire memory pooling
+  with_gpu_aware_mpi=$6  # true/false for GPU-aware MPI support
   if [ ! -d hypre ]; then
     git clone --depth 1 --branch $hypre_version https://github.com/hypre-space/hypre.git
   fi
@@ -76,6 +84,11 @@ build_hypre(){
     UMPIRE_FLAGS="--with-umpire --with-umpire-include=${LOCAL_DIR}/include --with-umpire-lib-dirs=${LOCAL_DIR}/lib --with-umpire-libs=umpire"
   fi
 
+  GPU_AWARE_MPI_FLAG=""
+  if [[ "$with_gpu_aware_mpi" == "true" ]]; then
+    GPU_AWARE_MPI_FLAG="--enable-gpu-aware-mpi"
+  fi
+
   if [[ "$build_mode" == "mneme" ]]; then
     echo "Building HYPRE with Mneme"
     CUFLAGS="-fpass-plugin=${LOCAL_DIR}/lib64/libregdeviceir.so -O3 -DNDEBUG -ffp-contract=fast -std=c++14 -x hip --offload-arch=$ROCM_ARCH" CC=mpicc CXX=mpicxx CXXFLAGS="-std=c++17 -O3 -DNDEBUG -march=native -fPIC" CFLAGS="-O3 -DNDEBUG -march=native -fPIC" ./configure \
@@ -85,8 +98,9 @@ build_hypre(){
       --with-MPI-lib-dirs=${rocm_mpi_path}/lib \
       --with-MPI-include=${rocm_mpi_path}/include \
       --enable-fortran \
+      --enable-mixedint \
       --with-hip \
-      --enable-gpu-aware-mpi \
+      ${GPU_AWARE_MPI_FLAG} \
       ${UMPIRE_FLAGS}
   else
     echo "Building HYPRE ($build_mode)"
@@ -96,8 +110,9 @@ build_hypre(){
       --with-MPI-lib-dirs=${rocm_mpi_path}/lib \
       --with-MPI-include=${rocm_mpi_path}/include \
       --enable-fortran \
+      --enable-mixedint \
       --with-hip \
-      --enable-gpu-aware-mpi \
+      ${GPU_AWARE_MPI_FLAG} \
       ${UMPIRE_FLAGS}
   fi
 
@@ -387,7 +402,7 @@ LOCAL_DIR=$(pwd)/usr/${SYS_TYPE}/
 mkdir -p ${LOCAL_DIR}
 mneme_config=$(realpath user.mk)
 # build_mode is already set at the top of the script
-proteus_version="main"
+proteus_version="mpi-timetrace"
 mneme_version="develop"
 
 
@@ -453,7 +468,7 @@ if [[ "$with_umpire" == "true" ]]; then
 fi
 
 echo "Building HYPRE"
-build_hypre ${BASE_DIR} ${LOCAL_DIR} v2.32.0 $build_mode $with_umpire
+build_hypre ${BASE_DIR} ${LOCAL_DIR} v2.32.0 $build_mode $with_umpire $with_gpu_aware_mpi
 echo "Building METIS"
 build_metis ${BASE_DIR} ${LOCAL_DIR}
 echo "Building MFEM"

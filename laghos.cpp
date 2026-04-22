@@ -86,8 +86,8 @@ static void Checks(const int ti, const double norm, int &checks);
 
 int main(int argc, char *argv[])
 {
-   // Initialize MPI.
-   Mpi::Init();
+   // Initialize MPI.  Request MPI_THREAD_MULTIPLE for Proteus MPI cache backends.
+   Mpi::Init(argc, argv, MPI_THREAD_MULTIPLE);
    int myid = Mpi::WorldRank();
    Hypre::Init();
 #ifdef MFEM_USE_PROTEUS
@@ -467,8 +467,8 @@ int main(int argc, char *argv[])
          return 3;
    }
 
-   const HYPRE_Int glob_size_l2 = L2FESpace.GlobalTrueVSize();
-   const HYPRE_Int glob_size_h1 = H1FESpace.GlobalTrueVSize();
+   const HYPRE_BigInt glob_size_l2 = L2FESpace.GlobalTrueVSize();
+   const HYPRE_BigInt glob_size_h1 = H1FESpace.GlobalTrueVSize();
    if (Mpi::Root())
    {
       cout << "Number of kinematic (position, velocity) dofs: "

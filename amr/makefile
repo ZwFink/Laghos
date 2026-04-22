@@ -95,7 +95,12 @@ ifneq ($(LAGHOS_DEBUG),$(MFEM_DEBUG))
 endif
 
 LAGHOS_FLAGS = $(CPPFLAGS) $(CXXFLAGS) $(MFEM_INCFLAGS)
-LAGHOS_LIBS = $(MFEM_LIBS)
+CRAY_CCE_RUNTIME_DIR := $(patsubst -L%,%,$(firstword $(shell cc --cray-print-opts=libs 2>/dev/null | \
+	grep -oE -- '-L[^ ]*cce[^ ]*')))
+# HYPRE objects built with Cray MPI wrappers may reference libu runtime hooks
+# such as __cray_dset_detect, which are not added by amdclang++ directly.
+CRAY_CCE_RUNTIME_LIBS = $(if $(CRAY_CCE_RUNTIME_DIR),-Wl,-rpath,$(CRAY_CCE_RUNTIME_DIR) -L$(CRAY_CCE_RUNTIME_DIR) -lu)
+LAGHOS_LIBS = $(MFEM_LIBS) $(CRAY_CCE_RUNTIME_LIBS)
 
 ifeq ($(LAGHOS_DEBUG),YES)
    LAGHOS_FLAGS += -DLAGHOS_DEBUG

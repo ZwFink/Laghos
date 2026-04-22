@@ -124,7 +124,7 @@ PROTEUS_PASS_COMPILE_FLAGS =
 PROTEUS_PASS_LINK_FLAGS =
 ifneq ($(wildcard $(MFEM_INSTALL_DIR)/lib64/libproteus.a),)
 ROCM_PATH ?= $(realpath $(dir $(MFEM_CXX))/..)
-PROTEUS_LIBS += -L$(MFEM_INSTALL_DIR)/lib64 -lproteus -lIRLinker -lProteusPass
+PROTEUS_LIBS += -Wl,-rpath,$(MFEM_INSTALL_DIR)/lib64 -L$(MFEM_INSTALL_DIR)/lib64 -lproteus -lIRLinker -lProteusPass
 PROTEUS_LIBS += $(shell $(ROCM_PATH)/llvm/bin/llvm-config --libfiles --system-libs all) \
 	$(ROCM_PATH)/llvm/lib/liblldCommon.a \
 	$(ROCM_PATH)/llvm/lib/liblldELF.a
@@ -137,7 +137,20 @@ endif
 endif
 endif
 
-LAGHOS_LIBS = $(MFEM_LIBS) $(MFEM_EXT_LIBS) $(PROTEUS_LIBS)
+# RHEL devtoolset split-ABI: C++20 symbols (e.g. default std::stringstream
+# ctor) live in libstdc++_nonshared.a.  Force-link so lld resolves them.
+comma := ,
+STDCXX_NONSHARED := $(wildcard $(shell $(MFEM_CXX) -print-file-name=libstdc++_nonshared.a))
+CRAY_CCE_RUNTIME_DIR := $(patsubst -L%,%,$(firstword $(shell cc --cray-print-opts=libs 2>/dev/null | \
+	grep -oE -- '-L[^ ]*cce[^ ]*')))
+# HYPRE objects built with Cray MPI wrappers may reference libu runtime hooks
+# such as __cray_dset_detect, which are not added by amdclang++ directly.
+CRAY_CCE_RUNTIME_LIBS = $(if $(CRAY_CCE_RUNTIME_DIR),-Wl$(comma)-rpath$(comma)$(CRAY_CCE_RUNTIME_DIR) -L$(CRAY_CCE_RUNTIME_DIR) -lu)
+# Cray GPU transport layer for GPU-aware MPI
+CRAY_GTL_LIBS = -Wl,-rpath,/lib64 -L/lib64 -lxpmem \
+                -Wl,-rpath,/opt/cray/pe/mpich/9.0.1/gtl/lib -L/opt/cray/pe/mpich/9.0.1/gtl/lib -lmpi_gtl_hsa
+LAGHOS_LIBS = $(MFEM_LIBS) $(MFEM_EXT_LIBS) $(CRAY_GTL_LIBS) $(CRAY_CCE_RUNTIME_LIBS) $(PROTEUS_LIBS) \
+              $(if $(STDCXX_NONSHARED),-Wl$(comma)--whole-archive $(STDCXX_NONSHARED) -Wl$(comma)--no-whole-archive)
 LIBS = $(strip $(LAGHOS_LIBS) $(LDFLAGS))
 
 SOURCE_FILES = $(sort $(wildcard *.cpp))
